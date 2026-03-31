@@ -1,4 +1,36 @@
-# React + TypeScript + Vite
+# Route Planner (PWA)
+
+Pickup and delivery route planner with timing optimization. **Progressive Web App**: installable on Android and iPhone from the browser after you host the `dist` folder.
+
+## Use on mobile (no computer needed after deploy)
+
+1. Deploy the contents of **`dist/`** to any HTTPS host (Netlify, Vercel, Cloudflare Pages, GitHub Pages, etc.).
+2. Open the site in **Chrome** (Android) or **Safari** (iPhone).
+3. **Android**: menu → **Install app** / **Add to Home screen**.
+4. **iPhone**: Share → **Add to Home Screen**.
+
+Offline: cached shell and assets work offline after the first visit; maps still need a network connection for tiles.
+
+---
+
+## Development
+
+```bash
+npm install
+npm run dev
+```
+
+## Production build
+
+```bash
+npm run build
+```
+
+Output: **`dist/`** (upload this folder to your host).
+
+---
+
+# React + TypeScript + Vite (template notes)
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
