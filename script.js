@@ -13,6 +13,7 @@
     settings: "routemate_settings",
     routeOrder: "routemate_route_order",
     selectedRoute: "routemate_selected_route",
+    routeExcluded: "routemate_route_excluded",
   };
 
   const STATUS_LABELS = {
@@ -46,7 +47,11 @@
   let waDeliveryId = null;
   let detailsId = null;
   let routeSelected = [];
+  let routeExcluded = [];
   let dragId = null;
+  let manualRouteOverride = false;
+  let lastRouteFingerprint = "";
+  let showOptimizedBadge = false;
 
   // Signature canvas state
   let isDrawing = false;
@@ -115,6 +120,11 @@
     } catch (e) {
       routeSelected = [];
     }
+    try {
+      routeExcluded = JSON.parse(localStorage.getItem(KEYS.routeExcluded) || "[]");
+    } catch (e) {
+      routeExcluded = [];
+    }
   }
 
   function saveDeliveries() {
@@ -131,6 +141,7 @@
 
   function saveRouteSelected() {
     localStorage.setItem(KEYS.selectedRoute, JSON.stringify(routeSelected));
+    localStorage.setItem(KEYS.routeExcluded, JSON.stringify(routeExcluded));
   }
 
   // ---------- Navigation ----------
@@ -162,7 +173,10 @@
 
     if (name === "dashboard") updateDashboard();
     if (name === "deliveries") renderDeliveryList();
-    if (name === "route") renderRoutePlanner();
+    if (name === "route") {
+      reoptimizeRoute();
+      renderRoutePlanner();
+    }
     if (name === "fuel") {
       syncFuelInputsFromSettings();
       updateFuelCalc();
@@ -341,6 +355,7 @@
     }
 
     saveDeliveries();
+    reoptimizeRoute({ force: true });
     editingId = null;
     showScreen("deliveries");
   }
@@ -349,8 +364,9 @@
     if (!confirm("Delete this delivery?")) return;
     deliveries = deliveries.filter((d) => d.id !== id);
     routeSelected = routeSelected.filter((x) => x !== id);
+    routeExcluded = routeExcluded.filter((x) => x !== id);
     saveDeliveries();
-    saveRouteSelected();
+    reoptimizeRoute({ force: true });
     renderDeliveryList();
     updateDashboard();
     toast("Delivery deleted");
@@ -416,7 +432,11 @@
     const d = deliveries.find((x) => x.id === id);
     if (!d) return;
     d.status = status;
+    if (status === "pending" || status === "on_the_way") {
+      routeExcluded = routeExcluded.filter((x) => x !== id);
+    }
     saveDeliveries();
+    reoptimizeRoute({ force: true });
     toast("Status: " + (STATUS_LABELS[status] || status));
     if (detailsId === id) openDetails(id);
     else renderDeliveryList();
@@ -563,6 +583,7 @@
       signature: podSignatureData,
     };
     saveDeliveries();
+    reoptimizeRoute({ force: true });
     toast("Delivery confirmed");
     openDetails(d.id);
   }
@@ -772,11 +793,12 @@
       });
     });
     saveDeliveries();
+    reoptimizeRoute({ force: true });
     const n = pendingCsvRows.length;
     pendingCsvRows = [];
     $("csvPreviewWrap").classList.add("hidden");
     $("csvFileInput").value = "";
-    toast(`Imported ${n} deliveries`);
+    toast(`Imported ${n} deliveries · route reoptimized`);
     showScreen("deliveries");
   }
 
@@ -786,12 +808,200 @@
     $("csvFileInput").value = "";
   }
 
-  // ---------- Route Planner ----------
-  function getPendingForRoute() {
-    const pending = deliveries.filter(
+  // ---------- Route Planner (auto-optimize) ----------
+  function getActiveStops() {
+    return deliveries.filter(
       (d) => d.status === "pending" || d.status === "on_the_way"
     );
-    // Prefer saved route order
+  }
+
+  function postalNumber(code) {
+    const n = parseInt(String(code || "").replace(/\D/g, ""), 10);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function cityHash(city) {
+    const s = String(city || "")
+      .toLowerCase()
+      .trim();
+    let h = 0;
+    for (let i = 0; i < s.length; i++) {
+      h = (h * 31 + s.charCodeAt(i)) % 10000;
+    }
+    return h;
+  }
+
+  function streetNumber(address) {
+    const m = String(address || "").match(/\d+/);
+    return m ? parseInt(m[0], 10) : 0;
+  }
+
+  /** Local geo proxy from postal/city/street — no external geocoding. */
+  function stopPoint(d) {
+    const postal = postalNumber(d.postalCode);
+    const city = cityHash(d.city);
+    const street = streetNumber(d.address);
+    const x = postal != null ? postal : 50000 + city;
+    const y = city + street * 0.01;
+    return { id: d.id, x, y, postal: postal != null ? postal : 999999 };
+  }
+
+  function pointDistance(a, b) {
+    const dx = a.x - b.x;
+    const dy = (a.y - b.y) * 0.5;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function routeLength(points) {
+    let total = 0;
+    for (let i = 1; i < points.length; i++) {
+      total += pointDistance(points[i - 1], points[i]);
+    }
+    return total;
+  }
+
+  function nearestNeighborOrder(points) {
+    if (points.length <= 1) return points.slice();
+    // Start near lowest postal code (stable depot-like start)
+    let startIdx = 0;
+    for (let i = 1; i < points.length; i++) {
+      if (points[i].postal < points[startIdx].postal) startIdx = i;
+    }
+    const remaining = points.slice();
+    const ordered = [remaining.splice(startIdx, 1)[0]];
+    while (remaining.length) {
+      const last = ordered[ordered.length - 1];
+      let best = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < remaining.length; i++) {
+        const dist = pointDistance(last, remaining[i]);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = i;
+        }
+      }
+      ordered.push(remaining.splice(best, 1)[0]);
+    }
+    return ordered;
+  }
+
+  function twoOptImprove(points) {
+    if (points.length < 4) return points;
+    const path = points.slice();
+    let improved = true;
+    let guard = 0;
+    while (improved && guard < 40) {
+      improved = false;
+      guard += 1;
+      for (let i = 0; i < path.length - 2; i++) {
+        for (let k = i + 2; k < path.length; k++) {
+          if (i === 0 && k === path.length - 1) continue;
+          const a = path[i];
+          const b = path[i + 1];
+          const c = path[k];
+          const d = k + 1 < path.length ? path[k + 1] : null;
+          const before =
+            pointDistance(a, b) + (d ? pointDistance(c, d) : 0);
+          const after =
+            pointDistance(a, c) + (d ? pointDistance(b, d) : 0);
+          if (after + 1e-9 < before) {
+            const mid = path.slice(i + 1, k + 1).reverse();
+            path.splice(i + 1, k - i, ...mid);
+            improved = true;
+          }
+        }
+      }
+    }
+    return path;
+  }
+
+  function optimizeStopOrder(stops) {
+    if (!stops.length) return [];
+    if (stops.length === 1) return [stops[0].id];
+    const points = stops.map(stopPoint);
+    const nn = nearestNeighborOrder(points);
+    const optimized = twoOptImprove(nn);
+    // Prefer the shorter of optimized vs simple postal sort
+    const postalSorted = points
+      .slice()
+      .sort((a, b) => a.postal - b.postal || a.y - b.y);
+    const best =
+      routeLength(optimized) <= routeLength(postalSorted) ? optimized : postalSorted;
+    return best.map((p) => p.id);
+  }
+
+  function routeFingerprint() {
+    const active = getActiveStops()
+      .map(
+        (d) =>
+          d.id +
+          "|" +
+          (d.postalCode || "") +
+          "|" +
+          (d.city || "") +
+          "|" +
+          (d.address || "") +
+          "|" +
+          d.status
+      )
+      .sort();
+    const excluded = routeExcluded.slice().sort();
+    return active.join(";") + "::" + excluded.join(",");
+  }
+
+  function applyStopOrdersFromRoute() {
+    const selectedSet = new Set(routeSelected);
+    routeSelected.forEach((id, i) => {
+      const d = deliveries.find((x) => x.id === id);
+      if (d) d.stopOrder = i + 1;
+    });
+    let next = routeSelected.length + 1;
+    getActiveStops()
+      .filter((d) => !selectedSet.has(d.id))
+      .forEach((d) => {
+        d.stopOrder = next++;
+      });
+  }
+
+  /**
+   * Rebuild routeSelected in optimized order for all active stops
+   * that are not explicitly excluded by the driver.
+   */
+  function reoptimizeRoute(options) {
+    const force = !!(options && options.force);
+    const active = getActiveStops();
+    const activeIds = new Set(active.map((d) => d.id));
+
+    routeExcluded = routeExcluded.filter((id) => activeIds.has(id));
+    const fp = routeFingerprint();
+
+    if (!force && manualRouteOverride && fp === lastRouteFingerprint) {
+      return false;
+    }
+
+    // Membership / address changes clear any temporary manual order
+    if (fp !== lastRouteFingerprint) {
+      manualRouteOverride = false;
+    }
+
+    const includable = active.filter((d) => !routeExcluded.includes(d.id));
+    const before = routeSelected.slice();
+    routeSelected = optimizeStopOrder(includable);
+    applyStopOrdersFromRoute();
+    saveDeliveries();
+    saveRouteSelected();
+
+    const changed =
+      before.length !== routeSelected.length ||
+      before.some((id, i) => id !== routeSelected[i]);
+    lastRouteFingerprint = routeFingerprint();
+    showOptimizedBadge = changed || force;
+    manualRouteOverride = false;
+    return changed;
+  }
+
+  function getPendingForRoute() {
+    const pending = getActiveStops();
     const orderMap = {};
     routeSelected.forEach((id, i) => {
       orderMap[id] = i;
@@ -806,32 +1016,46 @@
   function renderRoutePlanner() {
     const list = $("routeStopList");
     const empty = $("emptyRoute");
+    const badge = $("routeOptimizedBadge");
     const items = getPendingForRoute();
 
-    // Keep selection only for existing pending
     const validIds = new Set(items.map((d) => d.id));
     routeSelected = routeSelected.filter((id) => validIds.has(id));
-    if (!routeSelected.length) {
-      routeSelected = items.map((d) => d.id);
+    routeExcluded = routeExcluded.filter((id) => validIds.has(id));
+
+    // Auto-include any new active stops not excluded
+    const hasMissing = items.some(
+      (d) => !routeExcluded.includes(d.id) && !routeSelected.includes(d.id)
+    );
+    if (hasMissing) reoptimizeRoute({ force: true });
+
+    // Refresh items after possible reoptimize
+    const refreshed = getPendingForRoute();
+    routeSelected = routeSelected.filter((id) =>
+      refreshed.some((d) => d.id === id)
+    );
+
+    if (badge) {
+      badge.classList.toggle("hidden", !showOptimizedBadge || !routeSelected.length);
     }
 
-    if (!items.length) {
+    if (!refreshed.length) {
       list.innerHTML = "";
       empty.classList.remove("hidden");
       $("routeSummary").classList.add("hidden");
+      if (badge) badge.classList.add("hidden");
       return;
     }
     empty.classList.add("hidden");
 
-    // Sort displayed items by selection order, then unselected
     const selectedSet = new Set(routeSelected);
     const ordered = [
-      ...routeSelected.map((id) => items.find((d) => d.id === id)).filter(Boolean),
-      ...items.filter((d) => !selectedSet.has(d.id)),
+      ...routeSelected.map((id) => refreshed.find((d) => d.id === id)).filter(Boolean),
+      ...refreshed.filter((d) => !selectedSet.has(d.id)),
     ];
 
     list.innerHTML = ordered
-      .map((d, i) => {
+      .map((d) => {
         const checked = selectedSet.has(d.id);
         const stopNum = checked ? routeSelected.indexOf(d.id) + 1 : "–";
         return `
@@ -872,26 +1096,24 @@
     const note = $("mapsLimitNote");
     if (selected.length > 10) {
       note.textContent =
-        "Google Maps directions URLs work best with up to ~10 waypoints. The first 10 selected stops will be used. For longer routes, open Maps in batches.";
+        "Google Maps directions URLs work best with up to ~10 waypoints. The first 10 optimized stops will be used. For longer routes, open Maps in batches.";
     } else {
       note.textContent =
-        "Opens Google Maps in a new tab using the addresses (no Google API key required).";
+        "Order is optimized locally from postal codes & cities, then opened in Google Maps (no API key).";
     }
 
-    // Persist stop order onto deliveries
-    selected.forEach((d, i) => {
-      d.stopOrder = i + 1;
-    });
+    applyStopOrdersFromRoute();
     saveDeliveries();
     saveRouteSelected();
   }
 
   function toggleRouteSelect(id, checked) {
     if (checked) {
-      if (!routeSelected.includes(id)) routeSelected.push(id);
+      routeExcluded = routeExcluded.filter((x) => x !== id);
     } else {
-      routeSelected = routeSelected.filter((x) => x !== id);
+      if (!routeExcluded.includes(id)) routeExcluded.push(id);
     }
+    reoptimizeRoute({ force: true });
     renderRoutePlanner();
   }
 
@@ -903,11 +1125,18 @@
     const tmp = routeSelected[idx];
     routeSelected[idx] = routeSelected[swap];
     routeSelected[swap] = tmp;
+    manualRouteOverride = true;
+    showOptimizedBadge = false;
+    lastRouteFingerprint = routeFingerprint();
+    applyStopOrdersFromRoute();
+    saveDeliveries();
+    saveRouteSelected();
     renderRoutePlanner();
   }
 
   function removeRouteStop(id) {
-    routeSelected = routeSelected.filter((x) => x !== id);
+    if (!routeExcluded.includes(id)) routeExcluded.push(id);
+    reoptimizeRoute({ force: true });
     renderRoutePlanner();
   }
 
@@ -930,13 +1159,24 @@
         e.preventDefault();
         const targetId = item.dataset.id;
         if (!dragId || dragId === targetId) return;
-        // Ensure both in selection
-        if (!routeSelected.includes(dragId)) routeSelected.push(dragId);
-        if (!routeSelected.includes(targetId)) routeSelected.push(targetId);
+        if (!routeSelected.includes(dragId)) {
+          routeExcluded = routeExcluded.filter((x) => x !== dragId);
+          routeSelected.push(dragId);
+        }
+        if (!routeSelected.includes(targetId)) {
+          routeExcluded = routeExcluded.filter((x) => x !== targetId);
+          routeSelected.push(targetId);
+        }
         const from = routeSelected.indexOf(dragId);
         const to = routeSelected.indexOf(targetId);
         routeSelected.splice(from, 1);
         routeSelected.splice(to, 0, dragId);
+        manualRouteOverride = true;
+        showOptimizedBadge = false;
+        lastRouteFingerprint = routeFingerprint();
+        applyStopOrdersFromRoute();
+        saveDeliveries();
+        saveRouteSelected();
         renderRoutePlanner();
       });
     });
@@ -1086,6 +1326,7 @@
       fuelRecords,
       settings,
       routeSelected,
+      routeExcluded,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: "application/json",
@@ -1115,11 +1356,12 @@
         fuelRecords = data.fuelRecords || [];
         settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
         routeSelected = data.routeSelected || [];
+        routeExcluded = data.routeExcluded || [];
         saveDeliveries();
         saveFuel();
         saveSettings();
-        saveRouteSelected();
-        toast("Backup restored");
+        reoptimizeRoute({ force: true });
+        toast("Backup restored · route reoptimized");
         showScreen("dashboard");
       } catch (err) {
         toast("Could not restore backup");
@@ -1138,11 +1380,15 @@
     fuelRecords = [];
     settings = { ...DEFAULT_SETTINGS };
     routeSelected = [];
+    routeExcluded = [];
+    manualRouteOverride = false;
+    lastRouteFingerprint = "";
     localStorage.removeItem(KEYS.deliveries);
     localStorage.removeItem(KEYS.fuel);
     localStorage.removeItem(KEYS.settings);
     localStorage.removeItem(KEYS.routeOrder);
     localStorage.removeItem(KEYS.selectedRoute);
+    localStorage.removeItem(KEYS.routeExcluded);
     toast("All data cleared");
     showScreen("dashboard");
   }
@@ -1224,7 +1470,8 @@
       });
     });
     saveDeliveries();
-    toast("5 demo deliveries loaded");
+    reoptimizeRoute({ force: true });
+    toast("5 demo deliveries loaded · route optimized");
     showScreen("deliveries");
   }
 
@@ -1336,6 +1583,7 @@
 
   function init() {
     loadAll();
+    reoptimizeRoute({ force: true });
     setupSignatureCanvas();
     clearSignature();
 

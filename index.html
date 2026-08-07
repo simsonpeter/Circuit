@@ -172,7 +172,8 @@
       <!-- ========== ROUTE PLANNER ========== -->
       <section id="screen-route" class="screen" aria-label="Route Planner">
         <h2 class="screen-title">Plan Route</h2>
-        <p class="hint">Select pending deliveries, reorder stops, then open in Google Maps.</p>
+        <p class="hint">Stops are reoptimized automatically by postal code and city proximity (no map API). You can still tweak the order, then open in Google Maps.</p>
+        <p id="routeOptimizedBadge" class="route-optimized-badge hidden">↻ Route optimized automatically</p>
         <div id="routeStopList" class="route-list"></div>
         <p id="emptyRoute" class="empty-state hidden">No pending deliveries to plan.</p>
         <div id="routeSummary" class="route-summary hidden">

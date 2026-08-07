@@ -614,6 +614,20 @@ img {
   margin-top: 8px;
 }
 
+.route-optimized-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 0.85rem;
+  font-weight: 700;
+  border: 1px solid #a7f3d0;
+}
+
 .route-chain {
   background: var(--surface);
   border: 1px solid var(--border);
