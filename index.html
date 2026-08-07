@@ -1,1 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1a56db">
+  <title>RouteMate – Delivery Route Planner</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="header-brand">
+        <span class="brand-icon" aria-hidden="true">🚚</span>
+        <div>
+          <h1 id="headerTitle">RouteMate</h1>
+          <p id="headerSubtitle" class="header-sub">Delivery Route Planner</p>
+        </div>
+      </div>
+    </header>
 
+    <main id="mainContent">
+      <!-- ========== DASHBOARD ========== -->
+      <section id="screen-dashboard" class="screen active" aria-label="Dashboard">
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-value" id="statTotal">0</span>
+            <span class="stat-label">Total</span>
+          </div>
+          <div class="stat-card pending">
+            <span class="stat-value" id="statPending">0</span>
+            <span class="stat-label">Pending</span>
+          </div>
+          <div class="stat-card delivered">
+            <span class="stat-value" id="statDelivered">0</span>
+            <span class="stat-label">Delivered</span>
+          </div>
+          <div class="stat-card failed">
+            <span class="stat-value" id="statFailed">0</span>
+            <span class="stat-label">Failed</span>
+          </div>
+          <div class="stat-card wide">
+            <span class="stat-value" id="statDistance">0 km</span>
+            <span class="stat-label">Total Distance</span>
+          </div>
+          <div class="stat-card wide">
+            <span class="stat-value" id="statFuelCost">€0.00</span>
+            <span class="stat-label">Est. Fuel Cost</span>
+          </div>
+        </div>
+
+        <div class="action-grid">
+          <button type="button" class="action-btn primary" data-action="show-add-delivery">
+            <span class="action-icon">＋</span>
+            Add Delivery
+          </button>
+          <button type="button" class="action-btn" data-action="show-import">
+            <span class="action-icon">📥</span>
+            Import Deliveries
+          </button>
+          <button type="button" class="action-btn" data-action="show-route">
+            <span class="action-icon">🗺️</span>
+            Plan Route
+          </button>
+          <button type="button" class="action-btn" data-action="show-deliveries-today">
+            <span class="action-icon">📦</span>
+            Today's Deliveries
+          </button>
+          <button type="button" class="action-btn" data-action="show-fuel">
+            <span class="action-icon">⛽</span>
+            Fuel Tracker
+          </button>
+          <button type="button" class="action-btn secondary" data-action="load-demo">
+            <span class="action-icon">✨</span>
+            Load Demo Deliveries
+          </button>
+        </div>
+      </section>
+
+      <!-- ========== DELIVERIES LIST ========== -->
+      <section id="screen-deliveries" class="screen" aria-label="Deliveries">
+        <div class="toolbar">
+          <input type="search" id="searchInput" class="search-input" placeholder="Search customer, address, ref…" autocomplete="off">
+          <div class="filter-row" id="statusFilters">
+            <button type="button" class="filter-chip active" data-filter="all">All</button>
+            <button type="button" class="filter-chip" data-filter="pending">Pending</button>
+            <button type="button" class="filter-chip" data-filter="on_the_way">On the way</button>
+            <button type="button" class="filter-chip" data-filter="delivered">Delivered</button>
+            <button type="button" class="filter-chip" data-filter="failed">Failed</button>
+            <button type="button" class="filter-chip" data-filter="today">Today</button>
+          </div>
+        </div>
+        <div id="deliveryList" class="delivery-list"></div>
+        <p id="emptyDeliveries" class="empty-state hidden">No deliveries found. Tap + Add Delivery to get started.</p>
+      </section>
+
+      <!-- ========== ADD / EDIT DELIVERY ========== -->
+      <section id="screen-add-delivery" class="screen" aria-label="Add Delivery">
+        <h2 id="formTitle" class="screen-title">Add Delivery</h2>
+        <form id="deliveryForm" class="form" novalidate>
+          <input type="hidden" id="deliveryId">
+          <label class="field">
+            <span>Customer name *</span>
+            <input type="text" id="customerName" required autocomplete="name">
+          </label>
+          <label class="field">
+            <span>Address *</span>
+            <input type="text" id="address" required autocomplete="street-address">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Postal code</span>
+              <input type="text" id="postalCode" autocomplete="postal-code">
+            </label>
+            <label class="field">
+              <span>City</span>
+              <input type="text" id="city" autocomplete="address-level2">
+            </label>
+          </div>
+          <label class="field">
+            <span>Phone number</span>
+            <input type="tel" id="phone" autocomplete="tel">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Delivery date</span>
+              <input type="date" id="deliveryDate">
+            </label>
+            <label class="field">
+              <span>Time window</span>
+              <input type="text" id="timeWindow" placeholder="e.g. 14:00-16:00">
+            </label>
+          </div>
+          <label class="field">
+            <span>Package / reference number</span>
+            <input type="text" id="reference">
+          </label>
+          <label class="field">
+            <span>Notes</span>
+            <textarea id="notes" rows="3" placeholder="Gate code, special instructions…"></textarea>
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Delivery</button>
+            <button type="button" class="btn btn-ghost" data-action="cancel-form">Cancel</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- ========== IMPORT CSV ========== -->
+      <section id="screen-import" class="screen" aria-label="Import Deliveries">
+        <h2 class="screen-title">Import Deliveries</h2>
+        <p class="hint">Upload a CSV file. Nothing is sent to a server — everything stays on your device.</p>
+        <div class="form-actions stack">
+          <button type="button" class="btn btn-secondary" id="downloadTemplateBtn">Download CSV Template</button>
+          <label class="btn btn-primary file-btn">
+            Import CSV
+            <input type="file" id="csvFileInput" accept=".csv,text/csv" hidden>
+          </label>
+        </div>
+        <div id="csvPreviewWrap" class="hidden">
+          <h3 class="section-heading">Preview (<span id="csvPreviewCount">0</span> rows)</h3>
+          <div id="csvPreview" class="csv-preview"></div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-primary" id="confirmImportBtn">Import</button>
+            <button type="button" class="btn btn-ghost" id="cancelImportBtn">Cancel</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== ROUTE PLANNER ========== -->
+      <section id="screen-route" class="screen" aria-label="Route Planner">
+        <h2 class="screen-title">Plan Route</h2>
+        <p class="hint">Select pending deliveries, reorder stops, then open in Google Maps.</p>
+        <div id="routeStopList" class="route-list"></div>
+        <p id="emptyRoute" class="empty-state hidden">No pending deliveries to plan.</p>
+        <div id="routeSummary" class="route-summary hidden">
+          <h3 class="section-heading">Route order</h3>
+          <p id="routeChain" class="route-chain"></p>
+          <p class="hint small" id="mapsLimitNote"></p>
+          <button type="button" class="btn btn-primary btn-block" id="openMapsBtn">
+            Open Route in Google Maps
+          </button>
+        </div>
+      </section>
+
+      <!-- ========== FUEL TRACKER ========== -->
+      <section id="screen-fuel" class="screen" aria-label="Fuel Tracker">
+        <h2 class="screen-title">Fuel Tracker</h2>
+        <div class="card calc-card">
+          <h3 class="section-heading">Calculator</h3>
+          <label class="field">
+            <span>Total distance (km)</span>
+            <input type="number" id="fuelDistance" min="0" step="0.1" value="0">
+          </label>
+          <label class="field">
+            <span>Vehicle consumption (L/100 km)</span>
+            <input type="number" id="fuelConsumption" min="0" step="0.1" value="8">
+          </label>
+          <label class="field">
+            <span>Fuel price (€ per liter)</span>
+            <input type="number" id="fuelPrice" min="0" step="0.01" value="1.70">
+          </label>
+          <div class="calc-results">
+            <div class="calc-row"><span>Estimated liters</span><strong id="calcLiters">0.00 L</strong></div>
+            <div class="calc-row"><span>Estimated fuel cost</span><strong id="calcCost">€0.00</strong></div>
+            <div class="calc-row"><span>Cost per kilometer</span><strong id="calcPerKm">€0.00</strong></div>
+          </div>
+          <button type="button" class="btn btn-primary btn-block" id="saveFuelRecordBtn">Save Fuel Record</button>
+        </div>
+
+        <div class="card">
+          <h3 class="section-heading">Save record notes</h3>
+          <label class="field">
+            <span>Date</span>
+            <input type="date" id="fuelRecordDate">
+          </label>
+          <label class="field">
+            <span>Notes</span>
+            <input type="text" id="fuelNotes" placeholder="Optional notes">
+          </label>
+        </div>
+
+        <div class="month-total card">
+          <span>This month's fuel cost</span>
+          <strong id="monthFuelTotal">€0.00</strong>
+        </div>
+
+        <h3 class="section-heading">Fuel history</h3>
+        <div id="fuelHistory" class="fuel-history"></div>
+      </section>
+
+      <!-- ========== PROOF OF DELIVERY ========== -->
+      <section id="screen-pod" class="screen" aria-label="Proof of Delivery">
+        <h2 class="screen-title">Confirm Delivery</h2>
+        <div class="card">
+          <p><strong id="podCustomer"></strong></p>
+          <p id="podAddress" class="muted"></p>
+          <p class="muted">Ref: <span id="podReference"></span></p>
+        </div>
+
+        <div class="card">
+          <h3 class="section-heading">Photo</h3>
+          <label class="btn btn-secondary btn-block file-btn">
+            Take / Choose Photo
+            <input type="file" id="podPhotoInput" accept="image/*" capture="environment" hidden>
+          </label>
+          <div id="podPhotoPreview" class="photo-preview hidden"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="section-heading">Signature</h3>
+          <canvas id="signatureCanvas" class="signature-canvas" width="600" height="220"></canvas>
+          <div class="form-actions">
+            <button type="button" class="btn btn-ghost" id="clearSignatureBtn">Clear Signature</button>
+            <button type="button" class="btn btn-secondary" id="saveSignatureBtn">Save Signature</button>
+          </div>
+          <p id="signatureStatus" class="hint small"></p>
+        </div>
+
+        <div class="card">
+          <h3 class="section-heading">Delivery information</h3>
+          <p class="hint small">Delivery time: <span id="podDateTime"></span></p>
+          <label class="field">
+            <span>Delivered to</span>
+            <select id="deliveredTo">
+              <option value="Customer">Customer</option>
+              <option value="Neighbor">Neighbor</option>
+              <option value="Safe place">Safe place</option>
+              <option value="Other">Other</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Driver notes</span>
+            <textarea id="podNotes" rows="3" placeholder="Left with neighbor, porch, etc."></textarea>
+          </label>
+        </div>
+
+        <div class="form-actions stack">
+          <button type="button" class="btn btn-success btn-block" id="confirmPodBtn">Confirm Delivered</button>
+          <button type="button" class="btn btn-ghost btn-block" data-action="cancel-pod">Cancel</button>
+        </div>
+      </section>
+
+      <!-- ========== DELIVERY DETAILS ========== -->
+      <section id="screen-details" class="screen" aria-label="Delivery Details">
+        <div id="detailsContent"></div>
+        <div class="form-actions stack" id="detailsActions"></div>
+      </section>
+
+      <!-- ========== WHATSAPP ========== -->
+      <section id="screen-whatsapp" class="screen" aria-label="WhatsApp Message">
+        <h2 class="screen-title">Notify Customer</h2>
+        <div class="filter-row" id="waTemplates">
+          <button type="button" class="filter-chip active" data-template="planned">Delivery Planned</button>
+          <button type="button" class="filter-chip" data-template="on_the_way">On The Way</button>
+          <button type="button" class="filter-chip" data-template="delivered">Delivered</button>
+        </div>
+        <label class="field">
+          <span>Message (editable)</span>
+          <textarea id="waMessage" rows="5"></textarea>
+        </label>
+        <p class="hint small">Phone: <span id="waPhone">—</span></p>
+        <div class="form-actions stack">
+          <button type="button" class="btn btn-success btn-block" id="openWhatsAppBtn">Open WhatsApp</button>
+          <button type="button" class="btn btn-ghost btn-block" data-action="back-details">Cancel</button>
+        </div>
+      </section>
+
+      <!-- ========== SETTINGS ========== -->
+      <section id="screen-settings" class="screen" aria-label="Settings">
+        <h2 class="screen-title">Settings</h2>
+        <form id="settingsForm" class="form">
+          <label class="field">
+            <span>Driver name</span>
+            <input type="text" id="settingDriverName">
+          </label>
+          <label class="field">
+            <span>Company name</span>
+            <input type="text" id="settingCompanyName">
+          </label>
+          <label class="field">
+            <span>Default vehicle</span>
+            <input type="text" id="settingVehicle" placeholder="e.g. Van – AB-123-CD">
+          </label>
+          <label class="field">
+            <span>Vehicle consumption (L/100 km)</span>
+            <input type="number" id="settingConsumption" min="0" step="0.1">
+          </label>
+          <label class="field">
+            <span>Default fuel price (€/L)</span>
+            <input type="number" id="settingFuelPrice" min="0" step="0.01">
+          </label>
+          <label class="field">
+            <span>Default delivery message</span>
+            <textarea id="settingDefaultMessage" rows="3"></textarea>
+          </label>
+          <button type="submit" class="btn btn-primary btn-block">Save Settings</button>
+        </form>
+
+        <h3 class="section-heading">Data</h3>
+        <div class="form-actions stack">
+          <button type="button" class="btn btn-secondary btn-block" id="backupBtn">Backup Data (JSON)</button>
+          <label class="btn btn-secondary btn-block file-btn">
+            Restore Data
+            <input type="file" id="restoreInput" accept=".json,application/json" hidden>
+          </label>
+          <button type="button" class="btn btn-danger btn-block" id="clearDataBtn">Clear All Data</button>
+        </div>
+        <p class="privacy-note">🔒 All data stays on this device. Nothing is uploaded to any server.</p>
+      </section>
+
+      <!-- ========== PRINT / POD EXPORT ========== -->
+      <section id="screen-print" class="screen" aria-label="Print Proof of Delivery">
+        <div id="printContent" class="print-sheet"></div>
+        <div class="form-actions no-print">
+          <button type="button" class="btn btn-primary" id="doPrintBtn">Print / Save as PDF</button>
+          <button type="button" class="btn btn-ghost" data-action="back-details">Back</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Toast -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Main navigation">
+      <button type="button" class="nav-item active" data-nav="dashboard">
+        <span class="nav-icon">🏠</span>
+        <span>Dashboard</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="deliveries">
+        <span class="nav-icon">📦</span>
+        <span>Deliveries</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="route">
+        <span class="nav-icon">🗺️</span>
+        <span>Route</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="fuel">
+        <span class="nav-icon">⛽</span>
+        <span>Fuel</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="settings">
+        <span class="nav-icon">⚙️</span>
+        <span>Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
