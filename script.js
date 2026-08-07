@@ -264,7 +264,7 @@
               <span class="stop-badge">#${stop}</span>
               <h3>${escapeHtml(d.customerName)}</h3>
               <p class="delivery-meta">${escapeHtml(fullAddress(d))}</p>
-              <p class="delivery-meta">⏱ ${escapeHtml(d.timeWindow || "—")} · Ref: ${escapeHtml(d.reference || "—")}</p>
+              <p class="delivery-meta">⏱ ${d.pickupTime ? "Pickup " + escapeHtml(d.pickupTime) + " · " : ""}Deliver ${escapeHtml(d.timeWindow || "—")} · Ref: ${escapeHtml(d.reference || "—")}</p>
             </div>
             <span class="status-badge status-${d.status}">${STATUS_LABELS[d.status] || d.status}</span>
           </div>
@@ -308,6 +308,7 @@
     $("city").value = d.city || "";
     $("phone").value = d.phone || "";
     $("deliveryDate").value = d.deliveryDate || "";
+    $("pickupTime").value = d.pickupTime || "";
     $("timeWindow").value = d.timeWindow || "";
     $("reference").value = d.reference || "";
     $("notes").value = d.notes || "";
@@ -330,6 +331,7 @@
       city: $("city").value.trim(),
       phone: $("phone").value.trim(),
       deliveryDate: $("deliveryDate").value || todayISO(),
+      pickupTime: $("pickupTime").value.trim(),
       timeWindow: $("timeWindow").value.trim(),
       reference: $("reference").value.trim(),
       notes: $("notes").value.trim(),
@@ -405,7 +407,8 @@
           <div class="details-row"><span class="label">Phone</span><span>${escapeHtml(d.phone || "—")}</span></div>
           <div class="details-row"><span class="label">Reference</span><span>${escapeHtml(d.reference || "—")}</span></div>
           <div class="details-row"><span class="label">Date</span><span>${escapeHtml(d.deliveryDate || "—")}</span></div>
-          <div class="details-row"><span class="label">Time window</span><span>${escapeHtml(d.timeWindow || "—")}</span></div>
+          <div class="details-row"><span class="label">Pickup time</span><span>${escapeHtml(d.pickupTime || "—")}</span></div>
+          <div class="details-row"><span class="label">Delivery window</span><span>${escapeHtml(d.timeWindow || "—")}</span></div>
           <div class="details-row"><span class="label">Notes</span><span>${escapeHtml(d.notes || "—")}</span></div>
         </div>
       </div>
@@ -603,7 +606,8 @@
       <p><strong>Address:</strong> ${escapeHtml(fullAddress(d))}</p>
       <p><strong>Phone:</strong> ${escapeHtml(d.phone || "—")}</p>
       <p><strong>Reference:</strong> ${escapeHtml(d.reference || "—")}</p>
-      <p><strong>Time window:</strong> ${escapeHtml(d.timeWindow || "—")}</p>
+      <p><strong>Pickup time:</strong> ${escapeHtml(d.pickupTime || "—")}</p>
+      <p><strong>Delivery window:</strong> ${escapeHtml(d.timeWindow || "—")}</p>
       <p><strong>Status:</strong> ${escapeHtml(STATUS_LABELS[d.status] || d.status)}</p>
       <p><strong>Delivered at:</strong> ${escapeHtml(p.deliveredAt || "—")}</p>
       <p><strong>Delivered to:</strong> ${escapeHtml(p.deliveredTo || "—")}</p>
@@ -668,9 +672,9 @@
   // ---------- CSV Import ----------
   function downloadCsvTemplate() {
     const header =
-      "Customer Name,Address,Postal Code,City,Phone,Date,Time Window,Reference,Notes\n";
+      "Customer Name,Address,Postal Code,City,Phone,Date,Pickup Time,Time Window,Reference,Notes\n";
     const sample =
-      'Jane Doe,10 Oak Street,1000,Brussels,+32470000000,2026-08-07,09:00-11:00,PKG-1001,Ring doorbell\n';
+      'Jane Doe,10 Oak Street,1000,Brussels,+32470000000,2026-08-07,08:30,09:00-11:00,PKG-1001,Ring doorbell\n';
     const blob = new Blob([header + sample], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -737,7 +741,8 @@
       city: get("city"),
       phone: get("phone", "phone number", "mobile"),
       deliveryDate: get("date", "delivery date") || todayISO(),
-      timeWindow: get("time window", "time", "window"),
+      pickupTime: get("pickup time", "pickup"),
+      timeWindow: get("time window", "delivery window", "time", "window"),
       reference: get("reference", "package", "package/reference number", "ref"),
       notes: get("notes", "note"),
     };
@@ -767,8 +772,8 @@
       toast("No valid rows found");
       return;
     }
-    const cols = ["customerName", "address", "postalCode", "city", "phone", "deliveryDate", "timeWindow", "reference", "notes"];
-    const labels = ["Customer", "Address", "Postal", "City", "Phone", "Date", "Time", "Ref", "Notes"];
+    const cols = ["customerName", "address", "postalCode", "city", "phone", "deliveryDate", "pickupTime", "timeWindow", "reference", "notes"];
+    const labels = ["Customer", "Address", "Postal", "City", "Phone", "Date", "Pickup", "Delivery", "Ref", "Notes"];
     let html = "<table><thead><tr>" + labels.map((l) => `<th>${l}</th>`).join("") + "</tr></thead><tbody>";
     pendingCsvRows.slice(0, 50).forEach((r) => {
       html += "<tr>" + cols.map((c) => `<td>${escapeHtml(r[c])}</td>`).join("") + "</tr>";
@@ -808,7 +813,7 @@
     $("csvFileInput").value = "";
   }
 
-  // ---------- Route Planner (auto-optimize) ----------
+  // ---------- Route Planner (auto-optimize by time, quick) ----------
   function getActiveStops() {
     return deliveries.filter(
       (d) => d.status === "pending" || d.status === "on_the_way"
@@ -820,114 +825,106 @@
     return Number.isFinite(n) ? n : null;
   }
 
-  function cityHash(city) {
-    const s = String(city || "")
-      .toLowerCase()
-      .trim();
-    let h = 0;
-    for (let i = 0; i < s.length; i++) {
-      h = (h * 31 + s.charCodeAt(i)) % 10000;
+  /** Parse "14:00", "14h00", "2:00pm", "9.30" → minutes from midnight. */
+  function parseClockToMinutes(text) {
+    if (text == null || text === "") return null;
+    const s = String(text).trim().toLowerCase();
+    let m = s.match(/(\d{1,2})[:h.](\d{2})\s*(a\.?m\.?|p\.?m\.?)?/);
+    if (m) {
+      let h = parseInt(m[1], 10);
+      const min = parseInt(m[2], 10);
+      const ap = m[3] || "";
+      if (ap.indexOf("p") === 0 && h < 12) h += 12;
+      if (ap.indexOf("a") === 0 && h === 12) h = 0;
+      if (h > 23 || min > 59) return null;
+      return h * 60 + min;
     }
-    return h;
+    m = s.match(/^(\d{1,2})\s*(a\.?m\.?|p\.?m\.?)$/);
+    if (!m) return null;
+    let h = parseInt(m[1], 10);
+    const ap = m[2] || "";
+    if (ap.indexOf("p") === 0 && h < 12) h += 12;
+    if (ap.indexOf("a") === 0 && h === 12) h = 0;
+    if (h > 23) return null;
+    return h * 60;
   }
 
-  function streetNumber(address) {
-    const m = String(address || "").match(/\d+/);
-    return m ? parseInt(m[0], 10) : 0;
+  function parseTimeWindow(tw) {
+    const s = String(tw || "").trim();
+    if (!s) return { start: null, end: null };
+    const parts = s.split(/\s*(?:-|–|—|to)\s*/i);
+    const start = parseClockToMinutes(parts[0]);
+    const end = parts[1] ? parseClockToMinutes(parts[1]) : start != null ? start + 60 : null;
+    return { start, end };
   }
 
-  /** Local geo proxy from postal/city/street — no external geocoding. */
-  function stopPoint(d) {
+  function formatMinutes(mins) {
+    if (mins == null || !Number.isFinite(mins)) return "";
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+  }
+
+  function stopTimeInfo(d) {
+    const pickup = parseClockToMinutes(d.pickupTime);
+    const win = parseTimeWindow(d.timeWindow);
+    const deliveryStart = win.start;
+    const deliveryEnd = win.end != null ? win.end : deliveryStart != null ? deliveryStart + 60 : null;
+    // Earliest obligation drives order: pickup first when set, else delivery window start
+    let sortMin = 24 * 60 + 60;
+    if (pickup != null && deliveryStart != null) sortMin = Math.min(pickup, deliveryStart);
+    else if (pickup != null) sortMin = pickup;
+    else if (deliveryStart != null) sortMin = deliveryStart;
     const postal = postalNumber(d.postalCode);
-    const city = cityHash(d.city);
-    const street = streetNumber(d.address);
-    const x = postal != null ? postal : 50000 + city;
-    const y = city + street * 0.01;
-    return { id: d.id, x, y, postal: postal != null ? postal : 999999 };
+    return {
+      id: d.id,
+      d,
+      pickup,
+      deliveryStart,
+      deliveryEnd,
+      sortMin,
+      postal: postal != null ? postal : 999999,
+    };
   }
 
-  function pointDistance(a, b) {
-    const dx = a.x - b.x;
-    const dy = (a.y - b.y) * 0.5;
-    return Math.sqrt(dx * dx + dy * dy);
-  }
-
-  function routeLength(points) {
-    let total = 0;
-    for (let i = 1; i < points.length; i++) {
-      total += pointDistance(points[i - 1], points[i]);
-    }
-    return total;
-  }
-
-  function nearestNeighborOrder(points) {
-    if (points.length <= 1) return points.slice();
-    // Start near lowest postal code (stable depot-like start)
-    let startIdx = 0;
-    for (let i = 1; i < points.length; i++) {
-      if (points[i].postal < points[startIdx].postal) startIdx = i;
-    }
-    const remaining = points.slice();
-    const ordered = [remaining.splice(startIdx, 1)[0]];
-    while (remaining.length) {
-      const last = ordered[ordered.length - 1];
-      let best = 0;
-      let bestDist = Infinity;
-      for (let i = 0; i < remaining.length; i++) {
-        const dist = pointDistance(last, remaining[i]);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = i;
-        }
-      }
-      ordered.push(remaining.splice(best, 1)[0]);
-    }
-    return ordered;
-  }
-
-  function twoOptImprove(points) {
-    if (points.length < 4) return points;
-    const path = points.slice();
-    let improved = true;
-    let guard = 0;
-    while (improved && guard < 40) {
-      improved = false;
-      guard += 1;
-      for (let i = 0; i < path.length - 2; i++) {
-        for (let k = i + 2; k < path.length; k++) {
-          if (i === 0 && k === path.length - 1) continue;
-          const a = path[i];
-          const b = path[i + 1];
-          const c = path[k];
-          const d = k + 1 < path.length ? path[k + 1] : null;
-          const before =
-            pointDistance(a, b) + (d ? pointDistance(c, d) : 0);
-          const after =
-            pointDistance(a, c) + (d ? pointDistance(b, d) : 0);
-          if (after + 1e-9 < before) {
-            const mid = path.slice(i + 1, k + 1).reverse();
-            path.splice(i + 1, k - i, ...mid);
-            improved = true;
-          }
-        }
-      }
-    }
-    return path;
-  }
-
+  /**
+   * Fast time-first route order:
+   * 1) Sort by pickup / delivery window start
+   * 2) Light adjacent swaps for nearby stops with similar times
+   * O(n log n) + small O(n) passes — stays snappy for daily routes.
+   */
   function optimizeStopOrder(stops) {
     if (!stops.length) return [];
     if (stops.length === 1) return [stops[0].id];
-    const points = stops.map(stopPoint);
-    const nn = nearestNeighborOrder(points);
-    const optimized = twoOptImprove(nn);
-    // Prefer the shorter of optimized vs simple postal sort
-    const postalSorted = points
-      .slice()
-      .sort((a, b) => a.postal - b.postal || a.y - b.y);
-    const best =
-      routeLength(optimized) <= routeLength(postalSorted) ? optimized : postalSorted;
-    return best.map((p) => p.id);
+
+    const items = stops.map(stopTimeInfo);
+    items.sort((a, b) => {
+      if (a.sortMin !== b.sortMin) return a.sortMin - b.sortMin;
+      if (a.postal !== b.postal) return a.postal - b.postal;
+      return (a.d.customerName || "").localeCompare(b.d.customerName || "");
+    });
+
+    // Within a ~60 min band, prefer not jumping far in postal codes
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 1; i < items.length - 1; i++) {
+        const prev = items[i - 1];
+        const cur = items[i];
+        const next = items[i + 1];
+        if (Math.abs(cur.sortMin - next.sortMin) > 60) continue;
+        // Don't put a later hard window before an earlier one
+        if (next.sortMin + 1 < cur.sortMin) continue;
+        const distNow =
+          Math.abs(prev.postal - cur.postal) + Math.abs(cur.postal - next.postal);
+        const distSwap =
+          Math.abs(prev.postal - next.postal) + Math.abs(next.postal - cur.postal);
+        if (distSwap + 20 < distNow) {
+          items[i] = next;
+          items[i + 1] = cur;
+        }
+      }
+    }
+
+    return items.map((item) => item.id);
   }
 
   function routeFingerprint() {
@@ -941,6 +938,12 @@
           (d.city || "") +
           "|" +
           (d.address || "") +
+          "|" +
+          (d.pickupTime || "") +
+          "|" +
+          (d.timeWindow || "") +
+          "|" +
+          (d.deliveryDate || "") +
           "|" +
           d.status
       )
@@ -1065,6 +1068,7 @@
           <div class="route-item-body">
             <strong>#${stopNum} ${escapeHtml(d.customerName)}</strong>
             <span>${escapeHtml(fullAddress(d))}</span>
+            <span>⏱ ${d.pickupTime ? "Pickup " + escapeHtml(d.pickupTime) + " · " : ""}Deliver ${escapeHtml(d.timeWindow || "—")}</span>
           </div>
           <div class="route-controls">
             <button type="button" class="icon-btn" data-route="up" data-id="${d.id}" aria-label="Move up">↑</button>
@@ -1096,10 +1100,10 @@
     const note = $("mapsLimitNote");
     if (selected.length > 10) {
       note.textContent =
-        "Google Maps directions URLs work best with up to ~10 waypoints. The first 10 optimized stops will be used. For longer routes, open Maps in batches.";
+        "Google Maps directions URLs work best with up to ~10 waypoints. The first 10 time-optimized stops will be used. For longer routes, open Maps in batches.";
     } else {
       note.textContent =
-        "Order is optimized locally from postal codes & cities, then opened in Google Maps (no API key).";
+        "Order is optimized quickly by pickup time, then delivery window (nearby stops with similar times stay together). Opens in Google Maps — no API key.";
     }
 
     applyStopOrdersFromRoute();
@@ -1407,6 +1411,7 @@
         city: "Brussels",
         phone: "+32470111222",
         deliveryDate: today,
+        pickupTime: "08:00",
         timeWindow: "09:00-11:00",
         reference: "PKG-DEMO-001",
         notes: "Apartment 3B, buzz Martin",
@@ -1418,6 +1423,7 @@
         city: "Ixelles",
         phone: "+32470333444",
         deliveryDate: today,
+        pickupTime: "10:00",
         timeWindow: "11:00-13:00",
         reference: "PKG-DEMO-002",
         notes: "Leave with reception",
@@ -1429,6 +1435,7 @@
         city: "Ixelles",
         phone: "+32470555666",
         deliveryDate: today,
+        pickupTime: "12:00",
         timeWindow: "13:00-15:00",
         reference: "PKG-DEMO-003",
         notes: "Call on arrival",
@@ -1440,6 +1447,7 @@
         city: "Antwerp",
         phone: "+32470777888",
         deliveryDate: today,
+        pickupTime: "13:30",
         timeWindow: "14:00-16:00",
         reference: "PKG-DEMO-004",
         notes: "Office building, floor 2",
@@ -1451,6 +1459,7 @@
         city: "Ghent",
         phone: "+32470999000",
         deliveryDate: today,
+        pickupTime: "15:00",
         timeWindow: "16:00-18:00",
         reference: "PKG-DEMO-005",
         notes: "Ring twice",

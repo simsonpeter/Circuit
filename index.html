@@ -129,10 +129,14 @@
               <input type="date" id="deliveryDate">
             </label>
             <label class="field">
-              <span>Time window</span>
-              <input type="text" id="timeWindow" placeholder="e.g. 14:00-16:00">
+              <span>Pickup time</span>
+              <input type="text" id="pickupTime" placeholder="e.g. 08:30" autocomplete="off">
             </label>
           </div>
+          <label class="field">
+            <span>Delivery time window</span>
+            <input type="text" id="timeWindow" placeholder="e.g. 14:00-16:00">
+          </label>
           <label class="field">
             <span>Package / reference number</span>
             <input type="text" id="reference">
@@ -172,8 +176,8 @@
       <!-- ========== ROUTE PLANNER ========== -->
       <section id="screen-route" class="screen" aria-label="Route Planner">
         <h2 class="screen-title">Plan Route</h2>
-        <p class="hint">Stops are reoptimized automatically by postal code and city proximity (no map API). You can still tweak the order, then open in Google Maps.</p>
-        <p id="routeOptimizedBadge" class="route-optimized-badge hidden">↻ Route optimized automatically</p>
+        <p class="hint">Stops reoptimize automatically by pickup time, then delivery window (quick). Nearby stops with similar times stay grouped. You can still tweak the order.</p>
+        <p id="routeOptimizedBadge" class="route-optimized-badge hidden">↻ Optimized by pickup &amp; delivery time</p>
         <div id="routeStopList" class="route-list"></div>
         <p id="emptyRoute" class="empty-state hidden">No pending deliveries to plan.</p>
         <div id="routeSummary" class="route-summary hidden">
